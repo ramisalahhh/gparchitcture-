@@ -1,0 +1,40 @@
+flowchart LR
+  subgraph People
+    STU[Students]
+    ADM[Team / admins]
+  end
+  subgraph Cloudflare
+    PAGES[Landing page<br/>Cloudflare Pages]
+    WAF[DNS + WAF + TLS]
+    TUN[Cloudflare Tunnel]
+    ACC[Cloudflare Access]
+  end
+  subgraph VPN[Private VPN mesh]
+    subgraph A[Node A - primary]
+      A_NC[Nextcloud] --- A_DB[(MariaDB primary)]
+      A_NC --- A_RD[(Redis)]
+    end
+    subgraph B[Node B - standby]
+      B_NC[Nextcloud] --- B_DB[(MariaDB replica)]
+    end
+    subgraph C[Node C - backup + ops]
+      C_BK[Backup repo]
+      C_RC[rclone]
+      C_PR[Prometheus] --- C_GF[Grafana]
+      C_HC[Health checker]
+    end
+  end
+  S3[(AWS S3 bucket)]
+  STU -->|apex| PAGES
+  STU -->|HTTPS| WAF --> TUN
+  TUN -->|active| A_NC
+  TUN -.->|on failover| B_NC
+  A_DB -->|replication| B_DB
+  A_NC -->|file sync| B_NC
+  A_DB -->|nightly dump| C_BK
+  C_BK --> C_RC -->|encrypted| S3
+  C_PR -.->|scrape| A_NC
+  C_PR -.->|scrape| B_NC
+  C_HC -.->|health| A_NC
+  ADM --> ACC --> TUN -->|admin| C_GF
+  ADM -.->|SSH over VPN| C

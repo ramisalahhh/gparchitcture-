@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nimbus4Students Architecture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical design review the team defends to the committee
+   IDEA the ops runbook wall: one system map where any request path can be traced and replayed
+   PICTURE the full topology (people, Cloudflare edge, 3 nodes on the VPN mesh, AWS) with animated scenario paths
+   COLOUR Nimbus brand teal: ground #071A1C/#0B2E33, cards #0F1F22, primary #0D9488, accent #22D3EE, alert #F43F5E
+   TYPE Inter 800 titles + Inter text, JetBrains Mono for ports and commands
+   LAYOUT title row, then map (left, wide) + inspector (right); phone: title, map (scrolls sideways), inspector, scenarios */
+:root{color-scheme:dark;--bg:#071A1C;--bg2:#0B2E33;--card:#0F1F22;--field:#081416;--line:#1F3A3E;--ink:#FFFFFF;--muted:#94A3B8;--sub:#CBD5E1;--p:#0D9488;--ph:#0F766E;--acc:#22D3EE;--red:#F43F5E;--amber:#FBBF24}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:linear-gradient(160deg,var(--bg),var(--bg2));background-attachment:fixed;color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(rgba(148,163,184,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,.04) 1px,transparent 1px);background-size:64px 64px}
+.band{position:relative;padding-block:clamp(22px,3vw,44px);padding-left:max(4vw,16px);padding-right:max(4vw,16px);max-width:1480px;margin:auto}
+header.band{padding-bottom:8px;display:flex;flex-wrap:wrap;gap:16px 28px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(30px,4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance;font-weight:800}
+h2{font-size:26px;line-height:1.1;letter-spacing:-.01em;margin:0 0 14px}
+.lead{color:var(--sub);max-width:62ch;margin:10px 0 0}
+.meta{display:flex;flex-wrap:wrap;gap:8px}
+.pill{font-size:13px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;color:var(--sub);background:var(--card);white-space:nowrap}
+.pill b{color:var(--acc);font-weight:600}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;align-items:start}
+.mapwrap{background:rgba(8,20,22,.7);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding:12px;border-bottom:1px solid var(--line);align-items:center}
+.bar .lbl{font-size:13px;color:var(--muted);margin-right:4px}
+button{font:inherit;cursor:pointer}
+.sc{font-size:14px;font-weight:600;min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--sub)}
+.sc:hover{border-color:var(--p);color:var(--ink)}
+.sc[aria-pressed=true]{background:var(--p);border-color:var(--p);color:#fff}
+.sc:focus-visible,.tool:focus-visible,.ctl:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.scroll{overflow-x:auto}
+#map{display:block;width:100%;min-width:880px;height:auto}
+#map text{font-family:Inter,system-ui,sans-serif}
+.zone{fill:rgba(15,31,34,.35);stroke:var(--line);stroke-dasharray:6 6}
+.zt{fill:var(--muted);font-size:14px;font-weight:600}
+.box{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+.hit{cursor:pointer}
+.hit:hover .box,.hit:focus .box{stroke:var(--acc)}
+.hit:focus{outline:none}
+.bt{fill:var(--ink);font-size:16px;font-weight:700}
+.bs{fill:var(--muted);font-size:12.5px}
+.ct{fill:var(--field);stroke:var(--line)}
+.ctt{fill:var(--sub);font-size:13.5px;font-weight:500}
+.ctp{fill:var(--muted);font-size:11.5px;font-family:'JetBrains Mono',monospace}
+.edge{fill:none;stroke:#2B4A4F;stroke-width:2}
+.edge.dash{stroke-dasharray:6 5}
+.el{fill:var(--muted);font-size:13px;paint-order:stroke;stroke:#081416;stroke-width:5px;stroke-linejoin:round}
+.on .edge{stroke:var(--acc);stroke-width:3}
+.on .el{fill:var(--acc)}
+.hl .box,.hl .ct{stroke:var(--acc);stroke-width:2.5}
+.sel .box{stroke:var(--p);stroke-width:3}
+.dim{opacity:.32}
+.down .box{stroke:var(--red);stroke-dasharray:5 4}
+.down .ct{opacity:.35}
+.downx{display:none}
+.down .downx{display:inline}
+.dead .edge{stroke:var(--red);stroke-dasharray:3 6}
+.side{display:grid;gap:16px;position:sticky;top:16px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px}
+.panel h3{margin:0 0 4px;font-size:20px;line-height:1.2}
+.kv{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:6px 10px;margin:12px 0 0;font-size:14px}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;color:var(--sub)}
+code,.mono{font-family:'JetBrains Mono',monospace;font-size:12.5px;color:var(--acc);overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:rgba(13,148,136,.18);color:#5EEAD4;margin:2px 4px 2px 0;white-space:nowrap}
+.tag.pr{background:rgba(251,191,36,.14);color:var(--amber)}
+.steps{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+.steps li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;padding:10px;border-radius:12px;border:1px solid transparent;font-size:14px;color:var(--sub);cursor:pointer}
+.steps li .n{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--field);border:1px solid var(--line);font-size:13px;font-weight:700;color:var(--muted)}
+.steps li.cur{border-color:var(--p);background:rgba(13,148,136,.1);color:var(--ink)}
+.steps li.cur .n{background:var(--p);border-color:var(--p);color:#fff}
+.ctrls{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.ctl{min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--ink);font-size:14px;font-weight:600}
+.ctl.pri{background:var(--p);border-color:var(--p)}
+.ctl:hover{border-color:var(--acc)}
+.switch{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--sub);margin-left:auto}
+.switch input{width:20px;height:20px;accent-color:var(--red)}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.dec{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+.dec h4{margin:0 0 6px;font-size:16px}
+.dec p{margin:6px 0 0;font-size:14px;color:var(--sub)}
+.dec .why{color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600}
+td{color:var(--sub)}
+td:first-child{color:var(--ink);font-weight:600;white-space:nowrap}
+.tool{min-height:40px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--sub);font-size:14px;font-weight:600}
+.tool:hover{border-color:var(--p);color:var(--ink)}
+textarea{width:100%;min-height:220px;margin-top:10px;background:var(--field);color:var(--sub);border:1px solid var(--line);border-radius:12px;padding:12px;font:12.5px/1.5 'JetBrains Mono',monospace}
+.note{font-size:13px;color:var(--muted)}
+footer{color:var(--muted);font-size:13px}
+@media(max-width:1100px){.main{grid-template-columns:minmax(0,1fr)}.side{position:static;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}}
+@media(max-width:600px){.switch{margin-left:0}th,td{padding:7px 4px}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:grid;grid-template-columns:7em minmax(0,1fr);gap:8px;border:0;padding:3px 0;white-space:normal}.stack td::before{content:attr(data-l);color:var(--muted);font-weight:500}}
+@media(prefers-reduced-motion:reduce){#tok{display:none}}
+</style>
+</head>
+<body>
+<header class="band">
+  <div>
+    <h1>Nimbus4Students architecture</h1>
+    <p class="lead">Three nodes on a private VPN mesh, reachable only through Cloudflare, with 3-2-1 backups ending in AWS S3. Pick a scenario to trace it, or click any part to inspect it.</p>
+  </div>
+  <div class="meta">
+    <span class="pill">Domain <b>nimbus4students.online</b></span>
+    <span class="pill">Inbound ports open <b>0</b></span>
+    <span class="pill">Backup copies <b>3</b></span>
+  </div>
+</header>
+
+<section class="band" style="padding-top:12px">
+  <div class="main">
+    <div class="mapwrap">
+      <div class="bar" role="toolbar" aria-label="Scenarios">
+        <span class="lbl">Scenario</span>
+        <div id="scbtns" style="display:contents"></div>
+        <label class="switch"><input type="checkbox" id="kill"> Node A down</label>
+      </div>
+      <div class="scroll">
+        <svg id="map" viewBox="0 0 1240 800" role="img" aria-label="Nimbus4Students topology: students and admins reach Cloudflare; Cloudflare Tunnel connects to Node A (primary) and Node B (standby); Node C holds backups, monitoring and the health checker and pushes encrypted backups to AWS S3."></svg>
+      </div>
+    </div>
+    <aside class="side">
+      <div class="panel" id="scpanel" aria-live="polite"></div>
+      <div class="panel" id="insp" aria-live="polite"></div>
+    </aside>
+  </div>
+</section>
+
+<section class="band" id="decisions">
+  <h2>Decisions the design still depends on</h2>
+  <div class="grid3" id="decs"></div>
+</section>
+
+<section class="band" id="inventory">
+  <h2>Component inventory</h2>
+  <div class="scroll"><table class="stack" id="inv"><thead><tr><th>Component</th><th>Runs on</th><th>Role</th><th>Milestone</th><th>Proves</th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<section class="band" id="export">
+  <h2>Use it in the report</h2>
+  <p class="note">Mermaid source of this topology, for Draw.io (Arrange › Insert › Advanced › Mermaid) or any Mermaid renderer.</p>
+  <div class="ctrls"><button class="tool" id="copy">Copy Mermaid</button><button class="tool" id="show">Show source</button></div>
+  <textarea id="mmd" readonly hidden aria-label="Mermaid source"></textarea>
+</section>
+
+<footer class="band">Nimbus4Students · Ain Shams University, iCHEP Communication Systems Engineering 2026–2027 · Supervisor Prof. Hussein Abd El Atty Elsayed. Items marked “proposed” are open decisions, not final.</footer>
+
+<script>
+{
+const NS='http://www.w3.org/2000/svg';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ---- Boxes (x,y,w,h) and their containers ----
+const B={
+ stu:{x:30,y:150,w:150,h:96,t:'Students',s:'browser · Nextcloud apps'},
+ adm:{x:30,y:556,w:150,h:96,t:'Team / admins',s:'on the VPN mesh'},
+ pages:{x:234,y:66,w:230,h:70,t:'Landing page',s:'Cloudflare Pages · apex'},
+ waf:{x:234,y:196,w:230,h:70,t:'DNS + WAF + TLS',s:'cloud.nimbus4students.online'},
+ tun:{x:234,y:326,w:230,h:70,t:'Cloudflare Tunnel',s:'outbound-only connectors'},
+ acc:{x:234,y:556,w:230,h:70,t:'Cloudflare Access',s:'admin.* · team emails only'},
+ A:{x:520,y:64,w:300,h:214,t:'Node A · primary',s:'Ubuntu 24.04 · Docker',node:1},
+ B:{x:920,y:64,w:300,h:214,t:'Node B · standby',s:'Ubuntu 24.04 · Docker',node:1},
+ C:{x:720,y:380,w:300,h:248,t:'Node C · backup + ops',s:'Ubuntu 24.04 · Docker',node:1},
+ s3:{x:770,y:692,w:200,h:70,t:'AWS S3 bucket',s:'versioned · IAM least-privilege'},
+};
+const CT={
+ A:[['a_cf','cloudflared','tunnel'],['a_nc','Nextcloud','app :80'],['a_db','MariaDB','primary :3306'],['a_rd','Redis','locks · sessions'],['a_ne','node-exporter',':9100']],
+ B:[['b_cf','cloudflared','idle until failover'],['b_nc','Nextcloud','app :80'],['b_db','MariaDB','replica :3306'],['b_rd','Redis','locks · sessions'],['b_ne','node-exporter',':9100']],
+ C:[['c_cf','cloudflared','admin tunnel'],['c_bk','Backup repo','/srv/backup'],['c_rc','rclone','→ S3, encrypted'],['c_pr','Prometheus',':9090'],['c_gf','Grafana',':3000'],['c_hc','Health checker','failover driver']],
+};
+// container centre-left anchor for edges
+const ctY=(n,i)=>B[n].y+40+i*34+14;
+
+// ---- Edges: id, points, label, dashed ----
+const E=[
+ ['e_pages',[[180,178],[234,104]],'apex',0,[190,132,'start']],
+ ['e_waf',[[180,216],[234,231]],'HTTPS',0,[188,268,'start']],
+ ['e_dt',[[349,266],[349,326]],'cloud.*'],
+ ['e_ta',[[464,350],[496,350],[496,ctY('A',0)],[536,ctY('A',0)]],'tunnel → A',0,[506,322,'start']],
+ ['e_tb',[[464,368],[870,368],[870,ctY('B',0)],[936,ctY('B',0)]],'tunnel → B on failover',1],
+ ['e_ab_f',[[820,160],[920,160]],'files'],
+ ['e_ab_d',[[820,196],[920,196]],'DB repl.'],
+ ['e_ac',[[740,278],[740,380]],'nightly dump',0,[732,334,'end']],
+ ['e_ma',[[800,278],[800,380]],'metrics',1],
+ ['e_mb',[[1000,278],[1000,380]],'metrics + health',1],
+ ['e_cs3',[[870,628],[870,692]],'rclone (encrypted)'],
+ ['e_aa',[[180,600],[234,594]],'login'],
+ ['e_at',[[349,556],[349,396]],'admin.*'],
+ ['e_tc',[[464,384],[480,384],[480,ctY('C',0)],[736,ctY('C',0)]],'tunnel → C'],
+ ['e_ssh',[[105,652],[105,724],[700,724],[700,ctY('C',1)],[736,ctY('C',1)]],'SSH over VPN only',1],
+];
+
+// ---- Inspector details ----
+const D={
+ stu:['Students','Open the landing page on the apex, then Nextcloud on cloud.* from a browser or the desktop/mobile apps.','—','—','UAT-01 · UAT-02 · UAT-24'],
+ adm:['Team / admins','Reach Grafana through Cloudflare Access, and SSH to nodes only over the VPN mesh. No public SSH.','—','M4 · M11','UAT-18'],
+ pages:['Landing page','Static site on Cloudflare Pages, deployed by GitHub Actions. Independent of the nodes, so it stays up even if all three are down. Shows no infrastructure details.','Cloudflare Pages','M6 · M15','—'],
+ waf:['DNS + WAF + TLS','Cloudflare is authoritative DNS, terminates HTTPS, applies WAF and rate-limit rules before traffic reaches any node.','Cloudflare','M6 · M11','UAT-01 · UAT-03'],
+ tun:['Cloudflare Tunnel','cloudflared on each node dials out to Cloudflare, so no node exposes ports 80/443. The public hostname routes to whichever node is active.','Cloudflare + cloudflared','M6 · M10','UAT-01 · UAT-15'],
+ acc:['Cloudflare Access','Zero Trust login in front of admin.* (Grafana). Only team and supervisor emails pass.','Cloudflare Zero Trust','M11 · M12','UAT-19'],
+ A:['Node A · primary','Serves all traffic in normal operation. Source of truth for files and the database.','Ubuntu Server 24.04','M3 · M5','UAT-04 · UAT-05 · UAT-06'],
+ B:['Node B · standby','Warm copy of A: files synced, MariaDB replica. Takes over when the health checker declares A down.','Ubuntu Server 24.04','M3 · M7 · M10','UAT-15 · UAT-16'],
+ C:['Node C · backup + ops','Holds the backup repository and runs monitoring and the failover health checker, so both survive a Node A failure.','Ubuntu Server 24.04','M8 · M9 · M12','UAT-10 · UAT-11'],
+ s3:['AWS S3 bucket','Offsite copy (the "1" in 3-2-1). Versioning on, encrypted by rclone crypt, IAM user limited to this bucket.','AWS','M9','UAT-12 · UAT-13 · UAT-23'],
+ a_cf:['cloudflared (A)','Active tunnel connector for cloud.*.','Node A','M6','UAT-01'],
+ a_nc:['Nextcloud (A)','The app. trusted_domains, overwriteprotocol=https, trusted_proxies set for the tunnel.','Node A','M5','UAT-02 · UAT-04'],
+ a_db:['MariaDB primary','Writes happen here. Streams binlog to the replica on B; dumped nightly with --single-transaction for backups.','Node A','M5 · M7','UAT-08'],
+ a_rd:['Redis (A)','Transactional file locking and session cache for Nextcloud.','Node A','M5','UAT-24'],
+ a_ne:['node-exporter (A)','CPU, disk, network metrics scraped by Prometheus on C over the VPN.','Node A','M12','UAT-19 · UAT-21'],
+ b_cf:['cloudflared (B)','Connector ready but not routed until failover, so users never hit the read-only replica.','Node B','M10','UAT-15'],
+ b_nc:['Nextcloud (B)','Same image and config as A, pointed at B’s database.','Node B','M10','UAT-16'],
+ b_db:['MariaDB replica','Read-only replica of A. Promoted to primary during failover.','Node B','M7 · M10','UAT-16'],
+ b_rd:['Redis (B)','Local locks and sessions for B’s Nextcloud. Users re-login after failover.','Node B','M10','UAT-16'],
+ b_ne:['node-exporter (B)','Metrics for B.','Node B','M12','UAT-19'],
+ c_cf:['cloudflared (C)','Serves admin.* (Grafana) behind Cloudflare Access.','Node C','M12','UAT-19'],
+ c_bk:['Backup repo','Receives the nightly DB dump and the data directory from A. Retention policy keeps daily and weekly copies.','Node C','M8','UAT-10 · UAT-11'],
+ c_rc:['rclone → S3','Pushes the repo to S3 through an rclone crypt remote on a systemd timer.','Node C','M9','UAT-12 · UAT-13'],
+ c_pr:['Prometheus','Scrapes exporters on A, B, C over the VPN; alert rules for node down and disk full.','Node C','M12','UAT-14 · UAT-20 · UAT-25'],
+ c_gf:['Grafana','Dashboards for A, B, C availability and load. Published only through Access.','Node C','M12','UAT-19 · UAT-21'],
+ c_hc:['Health checker','Probes Nextcloud on A. After N failed checks it promotes B’s MariaDB and switches the tunnel route to B via the Cloudflare API.','Node C','M10','UAT-14 · UAT-15 · UAT-22'],
+};
+
+// ---- Scenarios: steps of {e:[edges], h:[boxes/containers], t:text} ----
+const S=[
+ {id:'login',n:'Log in',u:'UAT-01 · 02 · 03',st:[
+  {e:['e_waf'],h:['stu','waf'],t:'The student opens cloud.nimbus4students.online. Cloudflare answers DNS, terminates HTTPS and runs WAF rules.'},
+  {e:['e_dt'],h:['waf','tun'],t:'The request is handed to Cloudflare Tunnel, which knows which connector is active.'},
+  {e:['e_ta'],h:['tun','a_cf'],t:'Tunnel delivers it to cloudflared on Node A. Node A has no inbound port open to the internet.'},
+  {e:[],h:['a_nc','a_db','a_rd'],t:'Nextcloud checks the password in MariaDB and stores the session in Redis. Repeated wrong passwords are throttled (UAT-03).'}]},
+ {id:'upload',n:'Upload + replicate',u:'UAT-04 · 07 · 08',st:[
+  {e:['e_waf','e_dt','e_ta'],h:['stu','a_cf'],t:'The upload travels the same HTTPS → Tunnel → Node A path.'},
+  {e:[],h:['a_nc','a_db','a_rd'],t:'Nextcloud writes the file to its data volume, the metadata to MariaDB, and holds a Redis lock while it writes.'},
+  {e:['e_ab_d'],h:['a_db','b_db'],t:'MariaDB streams the change to the replica on Node B, keeping the database consistent.'},
+  {e:['e_ab_f'],h:['A','B'],t:'The file itself syncs to Node B over the VPN. UAT-08 compares checksums on both sides.'}]},
+ {id:'backup',n:'Backup 3-2-1',u:'UAT-10 · 11 · 12 · 13',st:[
+  {e:[],h:['a_nc','a_db'],t:'Nightly: Nextcloud enters maintenance mode and MariaDB is dumped with --single-transaction for a consistent snapshot.'},
+  {e:['e_ac'],h:['A','c_bk'],t:'The dump and the data directory go to the backup repo on Node C, then maintenance mode is switched off.'},
+  {e:['e_cs3'],h:['c_rc','s3'],t:'rclone encrypts and uploads the repo to S3. Copies: Node A, Node C, S3 — two media, one offsite.'},
+  {e:['e_cs3','e_ac'],h:['s3','c_bk','A'],t:'Restore drill: delete a file, pull it back from S3 through C, and verify it (UAT-13, UAT-23).'}]},
+ {id:'failover',n:'Failover',u:'UAT-14 · 15 · 16 · 17',kill:1,st:[
+  {e:['e_mb'],h:['c_hc','A'],t:'Node A stops answering. The health checker on C sees repeated failed probes; Grafana shows A down (UAT-14, UAT-20).'},
+  {e:[],h:['b_db'],t:'The checker promotes the MariaDB replica on B to primary.'},
+  {e:['e_tb'],h:['tun','b_cf'],t:'It switches the tunnel route to Node B through the Cloudflare API. The public hostname does not change.'},
+  {e:['e_waf','e_dt','e_tb'],h:['stu','b_nc'],t:'Students reload and land on Node B with their data (UAT-15, UAT-16).'},
+  {e:['e_ab_d','e_ab_f'],h:['A','B'],t:'When A returns, it rejoins as a replica of B, resyncs, and the team fails back in a planned window (UAT-17).'}]},
+ {id:'monitor',n:'Monitoring',u:'UAT-19 · 20 · 21 · 25',st:[
+  {e:['e_ma','e_mb'],h:['a_ne','b_ne','c_pr'],t:'Prometheus on C scrapes node-exporter on A and B over the VPN, plus C itself.'},
+  {e:['e_aa','e_at'],h:['adm','acc','tun'],t:'An admin opens admin.nimbus4students.online and signs in through Cloudflare Access.'},
+  {e:['e_tc'],h:['c_cf','c_gf'],t:'The admin tunnel reaches Grafana on C: availability, CPU, disk and network for all three nodes.'}]},
+ {id:'landing',n:'Landing page',u:'decoupled',st:[
+  {e:['e_pages'],h:['stu','pages'],t:'The apex domain is a static site on Cloudflare Pages, deployed from GitHub Actions.'},
+  {e:[],h:['pages','A','B','C'],t:'It does not touch any node, so it stays online even if all three are down, and it shows no infrastructure details.'}]},
+];
+
+// ---- Decisions ----
+const DEC=[
+ ['VPN','prop','One VPN for everything: Tailscale','Proposal says WireGuard, diagram says Tailscale. Tailscale is WireGuard underneath and adds key exchange and ACLs for free.'],
+ ['Failover','prop','Health checker on C + Cloudflare API route switch','Free, scriptable, and demo-friendly. Alternative: Cloudflare Load Balancing (paid). Must include promoting the DB replica.'],
+ ['Database copy','prop','MariaDB primary → replica (A → B), nightly dump to C','Syncthing or rsync on live database files corrupts them. Replication keeps B consistent; dumps give point-in-time backups.'],
+ ['Monitoring host','prop','Prometheus + Grafana on Node C','If they ran on A, the dashboard would die with the node it is supposed to report.'],
+ ['Nextcloud hostname','prop','Move Nextcloud to cloud.nimbus4students.online','Frees the apex for the landing page. Old share links and app logins must be updated once.'],
+ ['Where nodes run','open','Physical machines, VMs or EC2?','Decides the IP plan and whether "geographically separated" holds.'],
+];
+
+// ---- Render map ----
+const svg=document.getElementById('map');
+let h='';
+h+=`<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2B4A4F"/></marker><marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#22D3EE"/></marker></defs>`;
+const Z=[[16,40,180,728,'People'],[214,40,270,728,'Cloudflare edge'],[500,40,736,604,'Private VPN mesh (WireGuard / Tailscale)'],[500,664,736,116,'AWS · offsite']];
+h+=Z.map(([x,y,w,hh,t])=>`<rect class="zone" x="${x}" y="${y}" width="${w}" height="${hh}" rx="14"/><text class="zt" x="${x+14}" y="${y-10}">${esc(t)}</text>`).join('');
+const path=p=>'M'+p.map(q=>q.join(' ')).join(' L');
+h+=E.map(([id,p,l,d,o])=>{
+  let bi=0,bl=0;for(let i=0;i<p.length-1;i++){const L=Math.hypot(p[i+1][0]-p[i][0],p[i+1][1]-p[i][1]);if(L>bl){bl=L;bi=i}}
+  const a=p[bi],b=p[bi+1],mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2,vert=Math.abs(a[0]-b[0])<2;
+  let lx=vert?mx+8:mx,ly=vert?my+4:my-8,anc=vert?'start':'middle';if(o)[lx,ly,anc]=o;
+  return `<g class="eg" id="${id}"><path class="edge${d?' dash':''}" d="${path(p)}" marker-end="url(#ar)"/><text class="el" x="${lx}" y="${ly}" text-anchor="${anc}">${esc(l)}</text></g>`;
+}).join('');
+for(const [k,b] of Object.entries(B)){
+  h+=`<g class="hit nb" id="g_${k}" data-id="${k}" tabindex="0" role="button" aria-label="${esc(b.t)}"><rect class="box" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="12"/><text class="bt" x="${b.x+14}" y="${b.y+24}">${esc(b.t)}</text><text class="bs" x="${b.x+14}" y="${b.node?b.y+24:b.y+44}" ${b.node?`text-anchor="end" dx="${b.w-28}"`:''}>${b.node?'':esc(b.s)}</text>${b.node?`<text class="downx" x="${b.x+b.w-14}" y="${b.y+24}" text-anchor="end" fill="#F43F5E" font-size="13" font-weight="700">DOWN</text>`:''}</g>`;
+  (CT[k]||[]).forEach(([cid,t,p],i)=>{const y=b.y+40+i*34;
+    h+=`<g class="hit cb" id="g_${cid}" data-id="${cid}" data-node="${k}" tabindex="0" role="button" aria-label="${esc(t)}"><rect class="ct box" x="${b.x+16}" y="${y}" width="${b.w-32}" height="28" rx="7"/><text class="ctt" x="${b.x+28}" y="${y+18}">${esc(t)}</text><text class="ctp" x="${b.x+b.w-28}" y="${y+18}" text-anchor="end">${esc(p)}</text></g>`;});
+}
+h+=`<circle id="tok" r="6" fill="#22D3EE" opacity="0"/>`;
+svg.innerHTML=h;
+// ---- State ----
+let cur=S[0],step=0,sel='a_nc',down=false,raf=0;
+const $=id=>document.getElementById(id);
+const scb=$('scbtns');
+scb.innerHTML=S.map(s=>`<button class="sc" data-s="${s.id}" aria-pressed="false">${esc(s.n)}</button>`).join('');
+
+function setDown(v){down=v;$('kill').checked=v;$('g_A').classList.toggle('down',v);$('e_ta').classList.toggle('dead',v);$('e_tb').querySelector('.edge').classList.toggle('dash',!v);draw()}
+function draw(){
+  const s=cur.st[step];
+  document.querySelectorAll('.eg').forEach(g=>{g.classList.toggle('on',s.e.includes(g.id));g.querySelector('.edge').setAttribute('marker-end',s.e.includes(g.id)?'url(#ara)':'url(#ar)')});
+  document.querySelectorAll('.hit').forEach(g=>g.classList.toggle('hl',s.h.includes(g.dataset.id)));
+  document.querySelectorAll('.hit').forEach(g=>g.classList.toggle('sel',g.dataset.id===sel));
+  scb.querySelectorAll('.sc').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===cur.id));
+  $('scpanel').innerHTML=`<h3>${esc(cur.n)}</h3><span class="tag">${esc(cur.u)}</span><ol class="steps">${cur.st.map((x,i)=>`<li class="${i===step?'cur':''}" data-i="${i}"><span class="n">${i+1}</span><span>${esc(x.t)}</span></li>`).join('')}</ol><div class="ctrls"><button class="ctl" id="prev">Back</button><button class="ctl pri" id="next">${step<cur.st.length-1?'Next step':'Replay'}</button></div>`;
+  $('prev').onclick=()=>{step=Math.max(0,step-1);draw()};
+  $('next').onclick=()=>{step=step<cur.st.length-1?step+1:0;draw()};
+  $('scpanel').querySelectorAll('.steps li').forEach(li=>li.onclick=()=>{step=+li.dataset.i;draw()});
+  animate(s.e);
+}
+function inspect(id){
+  sel=id;const d=D[id];if(!d)return;
+  const parent=document.querySelector(`[data-id="${id}"]`)?.dataset.node;
+  const prop=['c_hc','b_cf','b_db'].includes(id)||id==='c_pr'||id==='c_gf';
+  $('insp').innerHTML=`<h3>${esc(d[0])}</h3>${prop?'<span class="tag pr">proposed</span>':''}<p class="lead" style="font-size:15px;margin-top:8px">${esc(d[1])}</p><dl class="kv"><dt>Runs on</dt><dd>${esc(parent?B[parent].t:d[2])}</dd><dt>Milestone</dt><dd>${esc(d[3])}</dd><dt>Proves</dt><dd>${esc(d[4])}</dd></dl>`;
+  document.querySelectorAll('.hit').forEach(g=>g.classList.toggle('sel',g.dataset.id===sel));
+}
+function animate(ids){
+  cancelAnimationFrame(raf);const tok=$('tok');
+  const ps=ids.map(i=>$(i).querySelector('.edge')).filter(Boolean);
+  if(!ps.length||matchMedia('(prefers-reduced-motion: reduce)').matches){tok.setAttribute('opacity',0);return}
+  const lens=ps.map(p=>p.getTotalLength()),tot=lens.reduce((a,b)=>a+b,0);let t0=performance.now();
+  const tick=now=>{let d=((now-t0)/1000*220)%(tot+120);if(d>tot){tok.setAttribute('opacity',0)}else{let i=0;while(d>lens[i]){d-=lens[i];i++}const pt=ps[i].getPointAtLength(d);tok.setAttribute('cx',pt.x);tok.setAttribute('cy',pt.y);tok.setAttribute('opacity',1)}raf=requestAnimationFrame(tick)};
+  raf=requestAnimationFrame(tick);
+}
+scb.addEventListener('click',e=>{const b=e.target.closest('.sc');if(!b)return;cur=S.find(s=>s.id===b.dataset.s);step=0;setDown(!!cur.kill)});
+$('kill').addEventListener('change',e=>{if(e.target.checked&&cur.id!=='failover'){cur=S.find(s=>s.id==='failover');step=0}setDown(e.target.checked)});
+svg.addEventListener('click',e=>{const g=e.target.closest('.hit');if(g)inspect(g.dataset.id)});
+svg.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.closest('.hit')){e.preventDefault();inspect(e.target.closest('.hit').dataset.id)}});
+
+// ---- Decisions + inventory ----
+$('decs').innerHTML=DEC.map(([k,s,v,w])=>`<div class="dec"><span class="tag ${s==='prop'?'pr':''}">${s==='prop'?'proposed':'open'}</span><h4>${esc(k)}: ${esc(v)}</h4><p class="why">${esc(w)}</p></div>`).join('');
+const invIds=['pages','waf','tun','acc','a_nc','a_db','a_rd','b_db','c_bk','c_rc','c_pr','c_gf','c_hc','s3'];
+document.querySelector('#inv tbody').innerHTML=invIds.map(id=>{const d=D[id];const n=document.querySelector(`[data-id="${id}"]`)?.dataset.node;return `<tr><td>${esc(d[0])}</td><td>${esc(n?B[n].t.split(' · ')[0]:d[2])}</td><td>${esc(d[1].split('. ')[0])}.</td><td>${esc(d[3])}</td><td>${esc(d[4])}</td></tr>`}).join('');
+new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i++;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document.body,{childList:true,subtree:true});
+document.querySelectorAll('.stack td').forEach(c=>{let i=0,p=c;while(p=p.previousElementSibling)i++;c.dataset.l=c.closest('table').rows[0].cells[i].textContent});
+
+// ---- Mermaid export ----
+const M=`flowchart LR
+  subgraph People
+    STU[Students]
+    ADM[Team / admins]
+  end
+  subgraph Cloudflare
+    PAGES[Landing page<br/>Cloudflare Pages]
+    WAF[DNS + WAF + TLS]
+    TUN[Cloudflare Tunnel]
+    ACC[Cloudflare Access]
+  end
+  subgraph VPN[Private VPN mesh]
+    subgraph A[Node A - primary]
+      A_NC[Nextcloud] --- A_DB[(MariaDB primary)]
+      A_NC --- A_RD[(Redis)]
+    end
+    subgraph B[Node B - standby]
+      B_NC[Nextcloud] --- B_DB[(MariaDB replica)]
+    end
+    subgraph C[Node C - backup + ops]
+      C_BK[Backup repo]
+      C_RC[rclone]
+      C_PR[Prometheus] --- C_GF[Grafana]
+      C_HC[Health checker]
+    end
+  end
+  S3[(AWS S3 bucket)]
+  STU -->|apex| PAGES
+  STU -->|HTTPS| WAF --> TUN
+  TUN -->|active| A_NC
+  TUN -.->|on failover| B_NC
+  A_DB -->|replication| B_DB
+  A_NC -->|file sync| B_NC
+  A_DB -->|nightly dump| C_BK
+  C_BK --> C_RC -->|encrypted| S3
+  C_PR -.->|scrape| A_NC
+  C_PR -.->|scrape| B_NC
+  C_HC -.->|health| A_NC
+  ADM --> ACC --> TUN -->|admin| C_GF
+  ADM -.->|SSH over VPN| C`;
+$('mmd').value=M;
+$('show').onclick=()=>{const t=$('mmd');t.hidden=!t.hidden;$('show').textContent=t.hidden?'Show source':'Hide source'};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(M);$('copy').textContent='Copied'}catch(_){ $('mmd').hidden=false;$('mmd').select();$('copy').textContent='Select and copy below'}setTimeout(()=>$('copy').textContent='Copy Mermaid',2000)};
+
+inspect('a_nc');setDown(false);
+}
+</script>
+</body>
+</html>
